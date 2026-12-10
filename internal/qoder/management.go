@@ -118,8 +118,12 @@ func setManagementBasePath(p string) {
 
 func managementRegistration() managementRegistrationResponse {
 	base := "/plugins/" + providerName
+	panelBase := "/" + providerName
 	return managementRegistrationResponse{
+		Resources: []resourceRoute{{Path: "/panel", Menu: "Qoder", Description: "账号、额度与每日签到状态。"}},
 		Routes: []managementRoute{
+			{Method: http.MethodGet, Path: panelBase + "/accounts", Description: "查看 Qoder 账号列表。"},
+			{Method: http.MethodGet, Path: panelBase + "/account", Description: "查看所选账号的额度与签到状态。"},
 			{Method: http.MethodPost, Path: base + "/import", Description: "导入 PAT，换成登录凭证。"},
 			{Method: http.MethodPost, Path: base + "/select", Description: "选择转发用的账号。"},
 			{Method: http.MethodPost, Path: base + "/keepalive", Description: "刷新登录状态。"},
@@ -140,7 +144,7 @@ func handleManagement(raw []byte) ([]byte, error) {
 
 	// Browser UI resource routes (unauthenticated).
 	resPrefix := "/v0/resource/plugins/" + providerName
-	if req.Method == http.MethodGet && strings.HasPrefix(path, resPrefix) {
+	if req.Method == http.MethodGet && (path == resPrefix || strings.HasPrefix(path, resPrefix+"/")) {
 		sub := strings.TrimPrefix(path, resPrefix)
 		return okEnvelope(mgmtHTMLResponse(servePanel(sub)))
 	}
@@ -150,7 +154,9 @@ func handleManagement(raw []byte) ([]byte, error) {
 	// (repeated auth failures from one IP). Authenticated requests must never
 	// be throttled — the panel's normal operation (checkin + reload + claim)
 	// can easily exceed 5 POSTs in quick succession.
-	if req.Method == http.MethodPost || mutatingManagementPath(path) {
+	panelBase := loadedManagementBasePath() + "/" + providerName
+	panelRead := req.Method == http.MethodGet && (path == panelBase+"/accounts" || path == panelBase+"/account")
+	if panelRead || req.Method == http.MethodPost || mutatingManagementPath(path) {
 		ip := managementClientIP(req)
 		if status, msg := checkManagementAuth(req); status != 0 {
 			// Auth failed — consume a rate-limit token for this IP.
@@ -161,6 +167,13 @@ func handleManagement(raw []byte) ([]byte, error) {
 			}
 			return okEnvelope(mgmtJSONResponse(status, map[string]any{"error": msg}))
 		}
+	}
+
+	if panelRead {
+		status, payload := readPanelAccount(req, path == panelBase+"/accounts")
+		resp := mgmtJSONResponse(status, payload)
+		resp.Headers.Set("Cache-Control", "no-store")
+		return okEnvelope(resp)
 	}
 
 	base := loadedManagementBasePath() + "/plugins/" + providerName
@@ -189,10 +202,8 @@ func handleManagement(raw []byte) ([]byte, error) {
 // -----------------------------------------------------------------------------
 //
 // When management_key is configured (config_yaml or WB_MANAGEMENT_KEY env), all
-// mutating endpoints under /v0/management/plugins/qoderwork/* require a matching
-// Bearer token. Read-only GET endpoints (accounts/credits/panel) pass through so
-// the panel can render before the user has pasted a key — the panel itself
-// supplies the key on every call via Authorization header.
+// mutations and private account observations require a matching Bearer token.
+// Public resources contain only the static menu entry.
 //
 // A per-IP token-bucket rate limiter guards against brute-force when the key
 // check fails repeatedly.

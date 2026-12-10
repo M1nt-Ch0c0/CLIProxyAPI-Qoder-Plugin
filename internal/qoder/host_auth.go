@@ -29,16 +29,8 @@ type rpcHostAuthGetResponse struct {
 // names qoder-cn-<uid>.json / qoder-intl-<uid>.json (merged plugin, v0.10.0)
 // and the legacy single files qoder-cn.json / qoder-intl.json.
 func hostAuthList() ([]pluginapi.HostAuthFileEntry, error) {
-	raw, err := hostCall(pluginabi.MethodHostAuthList, nil)
+	files, err := hostAuthInventory()
 	if err != nil {
-		return nil, err
-	}
-	var env envelope
-	if err := json.Unmarshal(raw, &env); err != nil || !env.OK {
-		return nil, fmt.Errorf("host.auth.list: bad envelope")
-	}
-	var resp rpcHostAuthListResponse
-	if err := json.Unmarshal(env.Result, &resp); err != nil {
 		return nil, err
 	}
 	// Fresh slice — resp.Files[:0] would alias the RPC response's backing
@@ -51,14 +43,30 @@ func hostAuthList() ([]pluginapi.HostAuthFileEntry, error) {
 	// for them — meaning we'd incorrectly include files that have the
 	// workbuddy- prefix but no type field. Filename prefix is the only
 	// reliable cross-version discriminator.
-	out := make([]pluginapi.HostAuthFileEntry, 0, len(resp.Files))
+	out := make([]pluginapi.HostAuthFileEntry, 0, len(files))
 	prefix := providerName + "-"
-	for _, f := range resp.Files {
+	for _, f := range files {
 		if strings.HasPrefix(strings.ToLower(f.Name), prefix) {
 			out = append(out, f)
 		}
 	}
 	return out, nil
+}
+
+func hostAuthInventory() ([]pluginapi.HostAuthFileEntry, error) {
+	raw, err := hostCall(pluginabi.MethodHostAuthList, nil)
+	if err != nil {
+		return nil, err
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil || !env.OK {
+		return nil, fmt.Errorf("host.auth.list: bad envelope")
+	}
+	var resp rpcHostAuthListResponse
+	if err := json.Unmarshal(env.Result, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Files, nil
 }
 
 // hostAuthGet fetches the credential JSON for one auth index.

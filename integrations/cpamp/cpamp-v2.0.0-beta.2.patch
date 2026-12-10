@@ -1,0 +1,124 @@
+diff --git a/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go b/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go
+index ea5aa8e..2e5a465 100644
+--- a/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go
++++ b/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go
+@@ -1789,6 +1789,10 @@ func legacyBridgePathAllowed(resource, method string) bool {
+ 		return allowed(http.MethodGet, http.MethodPatch, http.MethodDelete)
+ 	case "v0/management/reset-quota":
+ 		return allowed(http.MethodPost)
++	case "v0/management/qoder/accounts", "v0/management/qoder/account",
++		"v0/management/qoder-cn/accounts", "v0/management/qoder-cn/account",
++		"v0/management/qoder-intl/accounts", "v0/management/qoder-intl/account":
++		return allowed(http.MethodGet)
+ 	case "v0/management/plugins", "v0/management/plugin-store":
+ 		return allowed(http.MethodGet)
+ 	case "v8/management/config/api-keys":
+diff --git a/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go b/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go
+index 8a926a8..e44c31c 100644
+--- a/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go
++++ b/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go
+@@ -2888,3 +2888,79 @@ func TestCompletedExternalUpgradeGatewayConfigTargetMovedProjectionAndConcurrent
+ 		t.Fatalf("GET /gateway/config with concurrent rejection after hold = %d %s, want 409 %s", got.code, got.body, freshconfig.ReasonManagementRejected)
+ 	}
+ }
++
++func TestQoderPanelCompletedExternalUpgrade(t *testing.T) {
++	t.Setenv("CPAMP_INGRESS_CONTROL_URL", "")
++	t.Setenv("CPAMP_PUBLIC_ORIGIN", "")
++	savedKey := strings.Repeat("a", 64)
++	var hits atomic.Int32
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("Authorization") != "Bearer "+savedKey {
++			http.Error(w, "unauthorized", http.StatusUnauthorized)
++			return
++		}
++		w.Header().Set("Content-Type", "application/json")
++		w.Header().Set("X-CPA-Version", "v8.1.14")
++		switch r.URL.Path {
++		case "/v0/management/config", "/v8/management/config":
++			_, _ = w.Write([]byte(`{"config-version":8,"plugins":{"enabled":true}}`))
++		default:
++			hits.Add(1)
++			_ = json.NewEncoder(w).Encode([]string{r.Method, r.URL.Path, r.URL.Query().Get("auth_index")})
++		}
++	}))
++	defer upstream.Close()
++
++	st, cfg, adminKey := seedCompletedExternalUpgradeStore(t, "/cpamp-admin", upstream.URL)
++	if err := st.SaveManagerConfig(t.Context(), model.ManagerConfig{
++		CPAConnection: model.ManagerCPAConnectionConfig{CPABaseURL: upstream.URL, ManagementKey: savedKey},
++	}); err != nil {
++		t.Fatal(err)
++	}
++	app := httpapi.New(cfg, st, nil)
++	if err := attachCompletedUpgradeRouting(t.Context(), cfg, st, app, nil); err != nil {
++		t.Fatal(err)
++	}
++	send := func(method, path, key string) *httptest.ResponseRecorder {
++		req := httptest.NewRequest(method, "/cpamp-admin/api/v2/cpamp/v0/management/"+path, nil)
++		if key != "" {
++			req.Header.Set("Authorization", "Bearer "+key)
++		}
++		result := httptest.NewRecorder()
++		app.Handler().ServeHTTP(result, req)
++		return result
++	}
++
++	for _, pluginID := range []string{"qoder", "qoder-cn", "qoder-intl"} {
++		for _, action := range []string{"accounts", "account"} {
++			path := pluginID + "/" + action
++			query, index := "", ""
++			if action == "account" {
++				query, index = "?auth_index=first%2Bcn", "first+cn"
++			}
++			before := hits.Load()
++			got := send(http.MethodGet, path+query, adminKey)
++			var echo []string
++			if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &echo) != nil ||
++				len(echo) != 3 || echo[0] != "GET" || echo[1] != "/v0/management/"+path || echo[2] != index ||
++				hits.Load() != before+1 {
++				t.Fatalf("GET %s: status=%d body=%s", path, got.Code, got.Body)
++			}
++		}
++	}
++
++	before := hits.Load()
++	for _, request := range []struct{ method, path, key string }{
++		{"GET", "qoder/accounts", ""},
++		{"GET", "qoder/accounts", "invalid"},
++		{"POST", "qoder/account", adminKey},
++		{"DELETE", "qoder-cn/account", adminKey},
++		{"GET", "qoder-intl/other", adminKey},
++		{"GET", "foreign-plugin/accounts", adminKey},
++	} {
++		got := send(request.method, request.path, request.key)
++		if got.Code < 400 || hits.Load() != before {
++			t.Fatalf("unexpected admission for %s %s: %d", request.method, request.path, got.Code)
++		}
++	}
++}
+diff --git a/apps/web/src/features/plugins/PluginResourcePage.tsx b/apps/web/src/features/plugins/PluginResourcePage.tsx
+index 3446f37..44ccb9e 100644
+--- a/apps/web/src/features/plugins/PluginResourcePage.tsx
++++ b/apps/web/src/features/plugins/PluginResourcePage.tsx
+@@ -13,6 +13,7 @@ import {
+   PLUGIN_RESOURCES_REFRESH_EVENT,
+   resolvePluginAssetURL,
+ } from './pluginResources';
++import QoderPanel from './qoder/QoderPanel';
+ import styles from './PluginResourcePage.module.scss';
+ 
+ // The plugin document runs in an opaque origin. Scripts and forms stay
+@@ -195,6 +196,12 @@ function PluginResourcePageContent() {
+             description={t('plugin_resource.empty_src_desc')}
+           />
+         </div>
++      ) : data?.pluginsEnabled &&
++        connected &&
++        supportsPlugin &&
++        ['qoder', 'qoder-cn', 'qoder-intl'].includes(resource.pluginID) &&
++        declaredPath === `/v0/resource/plugins/${resource.pluginID}/panel` ? (
++        <QoderPanel key={resource.pluginID} pluginID={resource.pluginID} />
+       ) : (
+         <iframe
+           ref={iframeRef}

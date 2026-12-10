@@ -270,5 +270,5 @@ func servePanel(sub string) []byte {
 	return panelHTML
 }
 
-//go:embed panel.html
+//go:embed panel-entry.html
 var panelHTML []byte
