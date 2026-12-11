@@ -9,18 +9,14 @@
       "id": "qoder",
       "name": "Qoder",
       "description": "用 Qoder OAuth 登录，把国内（qoder.cn）或国际（qoder.com）账号接到 CLIProxyAPI。插件 ID 为 qoder。",
-      "author": "mmqz",
-      "version": "0.8.84",
-      "changelog": "拉模型名单改用桌面端现在的版本，Sonus、Cantus、Fast 会重新出现。签到、领权益和积分面板不再提供。",
+      "author": "M1nt-Ch0c0",
+      "version": "0.8.85",
+      "changelog": "适配 CPAMP 2.0.0-beta.2：恢复 Qoder 多账号工作台，在凭证管理显示与刷新剩余 Credits，并展示每日签到状态。",
       "repository": "https://github.com/M1nt-Ch0c0/CLIProxyAPI-Qoder-Plugin",
       "homepage": "https://github.com/M1nt-Ch0c0/CLIProxyAPI-Qoder-Plugin",
       "license": "MIT",
       "platforms": [
-        "darwin-amd64",
-        "darwin-arm64",
-        "linux-amd64",
-        "linux-arm64",
-        "windows-amd64"
+        "linux-amd64"
       ],
       "split_channels": [
         "qoder-cn",

@@ -1,0 +1,465 @@
+diff --git a/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go b/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go
+index ea5aa8e..2e5a465 100644
+--- a/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go
++++ b/apps/manager-server/cmd/cpa-manager-plus/fresh_resources.go
+@@ -1789,6 +1789,10 @@ func legacyBridgePathAllowed(resource, method string) bool {
+ 		return allowed(http.MethodGet, http.MethodPatch, http.MethodDelete)
+ 	case "v0/management/reset-quota":
+ 		return allowed(http.MethodPost)
++	case "v0/management/qoder/accounts", "v0/management/qoder/account",
++		"v0/management/qoder-cn/accounts", "v0/management/qoder-cn/account",
++		"v0/management/qoder-intl/accounts", "v0/management/qoder-intl/account":
++		return allowed(http.MethodGet)
+ 	case "v0/management/plugins", "v0/management/plugin-store":
+ 		return allowed(http.MethodGet)
+ 	case "v8/management/config/api-keys":
+diff --git a/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go b/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go
+index 8a926a8..e44c31c 100644
+--- a/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go
++++ b/apps/manager-server/cmd/cpa-manager-plus/upgrade_canonical_test.go
+@@ -2888,3 +2888,79 @@ func TestCompletedExternalUpgradeGatewayConfigTargetMovedProjectionAndConcurrent
+ 		t.Fatalf("GET /gateway/config with concurrent rejection after hold = %d %s, want 409 %s", got.code, got.body, freshconfig.ReasonManagementRejected)
+ 	}
+ }
++
++func TestQoderPanelCompletedExternalUpgrade(t *testing.T) {
++	t.Setenv("CPAMP_INGRESS_CONTROL_URL", "")
++	t.Setenv("CPAMP_PUBLIC_ORIGIN", "")
++	savedKey := strings.Repeat("a", 64)
++	var hits atomic.Int32
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("Authorization") != "Bearer "+savedKey {
++			http.Error(w, "unauthorized", http.StatusUnauthorized)
++			return
++		}
++		w.Header().Set("Content-Type", "application/json")
++		w.Header().Set("X-CPA-Version", "v8.1.14")
++		switch r.URL.Path {
++		case "/v0/management/config", "/v8/management/config":
++			_, _ = w.Write([]byte(`{"config-version":8,"plugins":{"enabled":true}}`))
++		default:
++			hits.Add(1)
++			_ = json.NewEncoder(w).Encode([]string{r.Method, r.URL.Path, r.URL.Query().Get("auth_index")})
++		}
++	}))
++	defer upstream.Close()
++
++	st, cfg, adminKey := seedCompletedExternalUpgradeStore(t, "/cpamp-admin", upstream.URL)
++	if err := st.SaveManagerConfig(t.Context(), model.ManagerConfig{
++		CPAConnection: model.ManagerCPAConnectionConfig{CPABaseURL: upstream.URL, ManagementKey: savedKey},
++	}); err != nil {
++		t.Fatal(err)
++	}
++	app := httpapi.New(cfg, st, nil)
++	if err := attachCompletedUpgradeRouting(t.Context(), cfg, st, app, nil); err != nil {
++		t.Fatal(err)
++	}
++	send := func(method, path, key string) *httptest.ResponseRecorder {
++		req := httptest.NewRequest(method, "/cpamp-admin/api/v2/cpamp/v0/management/"+path, nil)
++		if key != "" {
++			req.Header.Set("Authorization", "Bearer "+key)
++		}
++		result := httptest.NewRecorder()
++		app.Handler().ServeHTTP(result, req)
++		return result
++	}
++
++	for _, pluginID := range []string{"qoder", "qoder-cn", "qoder-intl"} {
++		for _, action := range []string{"accounts", "account"} {
++			path := pluginID + "/" + action
++			query, index := "", ""
++			if action == "account" {
++				query, index = "?auth_index=first%2Bcn", "first+cn"
++			}
++			before := hits.Load()
++			got := send(http.MethodGet, path+query, adminKey)
++			var echo []string
++			if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &echo) != nil ||
++				len(echo) != 3 || echo[0] != "GET" || echo[1] != "/v0/management/"+path || echo[2] != index ||
++				hits.Load() != before+1 {
++				t.Fatalf("GET %s: status=%d body=%s", path, got.Code, got.Body)
++			}
++		}
++	}
++
++	before := hits.Load()
++	for _, request := range []struct{ method, path, key string }{
++		{"GET", "qoder/accounts", ""},
++		{"GET", "qoder/accounts", "invalid"},
++		{"POST", "qoder/account", adminKey},
++		{"DELETE", "qoder-cn/account", adminKey},
++		{"GET", "qoder-intl/other", adminKey},
++		{"GET", "foreign-plugin/accounts", adminKey},
++	} {
++		got := send(request.method, request.path, request.key)
++		if got.Code < 400 || hits.Load() != before {
++			t.Fatalf("unexpected admission for %s %s: %d", request.method, request.path, got.Code)
++		}
++	}
++}
+diff --git a/apps/web/src/features/plugins/PluginResourcePage.tsx b/apps/web/src/features/plugins/PluginResourcePage.tsx
+index 3446f37..44ccb9e 100644
+--- a/apps/web/src/features/plugins/PluginResourcePage.tsx
++++ b/apps/web/src/features/plugins/PluginResourcePage.tsx
+@@ -13,6 +13,7 @@ import {
+   PLUGIN_RESOURCES_REFRESH_EVENT,
+   resolvePluginAssetURL,
+ } from './pluginResources';
++import QoderPanel from './qoder/QoderPanel';
+ import styles from './PluginResourcePage.module.scss';
+ 
+ // The plugin document runs in an opaque origin. Scripts and forms stay
+@@ -195,6 +196,12 @@ function PluginResourcePageContent() {
+             description={t('plugin_resource.empty_src_desc')}
+           />
+         </div>
++      ) : data?.pluginsEnabled &&
++        connected &&
++        supportsPlugin &&
++        ['qoder', 'qoder-cn', 'qoder-intl'].includes(resource.pluginID) &&
++        declaredPath === `/v0/resource/plugins/${resource.pluginID}/panel` ? (
++        <QoderPanel key={resource.pluginID} pluginID={resource.pluginID} />
+       ) : (
+         <iframe
+           ref={iframeRef}
+diff --git a/apps/web/src/features/accounts/AccountsPage.tsx b/apps/web/src/features/accounts/AccountsPage.tsx
+index bb57e9b..5cf70f0 100644
+--- a/apps/web/src/features/accounts/AccountsPage.tsx
++++ b/apps/web/src/features/accounts/AccountsPage.tsx
+@@ -402,6 +402,12 @@ import type {
+ } from '@/features/monitoring/model/credentialInspectionSnapshot';
+ import { getServerCredentialMutationSyncKey } from '@/features/monitoring/model/credentialInspectionSnapshot';
+ import styles from './AccountsPage.module.scss';
++import {
++  canReadQoderQuota,
++  isQoderCredential,
++  qoderQuotaKey,
++  useQoderCredentialQuotas,
++} from './model/qoderCredentialQuota';
+ 
+ const renderAccountDetailTrigger = ({
+   isSelectionMode,
+@@ -1307,6 +1313,10 @@ export function AccountsPage() {
+     () => ({ apiBase, managementKey }),
+     [apiBase, managementKey]
+   );
++  const { quota: qoderQuota, refresh: refreshQoderQuota } = useQoderCredentialQuotas(
++    authFilesRequestScope,
++    connectionFingerprint
++  );
+   const managerStorageAvailable =
+     !featureAvailability.checking &&
+     Boolean(featureAvailability.managerServiceBase) &&
+@@ -6419,12 +6429,27 @@ export function AccountsPage() {
+   }, [detailEventsAutoLoadKey, detailTab, loadDetailEvents, selectedRow]);
+ 
+ 
++  useEffect(() => {
++    if (activeView !== 'accounts' || disableControls) return;
++    if (Object.values(qoderQuota).some((state) => state.status === 'loading')) return;
++    const row = pageRows.find(
++      (candidate) => canReadQoderQuota(candidate) && !qoderQuota[qoderQuotaKey(candidate)]
++    );
++    if (row) void refreshQoderQuota(row);
++  }, [activeView, disableControls, pageRows, qoderQuota, refreshQoderQuota]);
++
+   const refreshQuotaForRow = useCallback(
+     async (
+       row: AccountRow,
+       mode: AccountQuotaRefreshMode = 'summary'
+     ): Promise<AccountQuotaRefreshOutcome> => {
+       if (row.runtimeOnly) return { status: 'ignored' };
++      if (isQoderCredential(row)) {
++        if (!canReadQoderQuota(row)) return { status: 'ignored' };
++        return (await refreshQoderQuota(row))
++          ? { status: 'success' }
++          : { status: 'error', error: t('accounts.qoder_quota_unavailable') };
++      }
+       const refreshWithConfig = <TState, TData>(
+         config: QuotaConfig<TState, TData>,
+         setQuota: QuotaSetter<TState>,
+@@ -6511,6 +6536,7 @@ export function AccountsPage() {
+     },
+     [
+       invalidateCodexCredentialStatusForSelectionKeys,
++      refreshQoderQuota,
+       setAntigravityQuota,
+       setClaudeQuota,
+       setCodexQuota,
+@@ -8300,7 +8326,8 @@ export function AccountsPage() {
+         className={`${styles.accountIconButton} ${styles.accountIconButtonRefresh}`}
+         onClick={() => void refreshAccountQuota(row)}
+         disabled={
+-          disableControls || quotaRefreshing || isManualQuotaRefreshing(row) || row.runtimeOnly
++          disableControls || quotaRefreshing || isManualQuotaRefreshing(row) || row.runtimeOnly ||
++          (isQoderCredential(row) && !canReadQoderQuota(row))
+         }
+         loading={isManualQuotaRefreshing(row)}
+         title={t('accounts.refresh_quota')}
+@@ -8688,6 +8715,41 @@ export function AccountsPage() {
+     );
+   };
+ 
++  const renderQoderQuota = (row: AccountRow, detail = false) => {
++    const state = canReadQoderQuota(row) ? qoderQuota[qoderQuotaKey(row)] : undefined;
++    if (state?.status !== 'success') {
++      return (
++        <span className={styles.quotaEmptyState} role={state?.status === 'loading' ? 'status' : undefined}>
++          {state?.status === 'loading'
++            ? t('common.loading')
++            : state?.status === 'error'
++              ? t('accounts.qoder_quota_unavailable')
++              : t('accounts.quota_source_none')}
++        </span>
++      );
++    }
++    const format = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 });
++    const amount = (value: number) => value > 0 && value < 0.01
++      ? '<' + format.format(0.01)
++      : format.format(value);
++    const summary = (
++      <span data-qoder-credit-balance>
++        {t('accounts.qoder_remaining_credits', { amount: amount(state.credits.total) })}
++      </span>
++    );
++    if (!detail) return summary;
++    return (
++      <section>
++        <p><strong>{summary}</strong></p>
++        <ul>
++          {state.credits.pools.map((pool, index) => (
++            <li key={index}>{pool.name} · {amount(pool.remaining)} Credits</li>
++          ))}
++        </ul>
++      </section>
++    );
++  };
++
+   const resolveAccountRowContext = (row: AccountRow) => {
+     const recommendation = recommendationBySelectionKey.get(row.selectionKey) ?? null;
+     const accountHistory = verifiedAccountHistoryByRowKey.get(row.selectionKey) ?? null;
+@@ -9448,7 +9510,7 @@ export function AccountsPage() {
+                           }
+                     }
+                   >
+-                    {ctx.mainListWindows.length > 0 ? (
++                    {isQoderCredential(row) ? renderQoderQuota(row) : ctx.mainListWindows.length > 0 ? (
+                       <div className={styles.accountGridCardQuotaList}>
+                         {row.provider === ANTIGRAVITY_CONFIG.type
+                           ? quotaWindowGroups.map((group) => (
+@@ -9720,7 +9782,7 @@ export function AccountsPage() {
+                       onOpen: () => void openAccountDetail(row, 'quota'),
+                       children: (
+                         <span className={styles.quotaWindowGrid} title={ctx.quotaWindowTitle}>
+-                        {ctx.mainListWindows.length > 0 ? (
++                        {isQoderCredential(row) ? renderQoderQuota(row) : ctx.mainListWindows.length > 0 ? (
+                           ctx.mainListWindows.map((window, windowIndex) =>
+                             renderSingleQuotaWindowCard(
+                               row,
+@@ -9909,6 +9971,7 @@ export function AccountsPage() {
+ 
+     const renderActiveDetail = () => {
+       if (detailTab === 'quota') {
++        if (isQoderCredential(selectedRow)) return renderQoderQuota(selectedRow, true);
+         return (
+           <AccountQuotaTab
+             detailView={detailView}
+@@ -10007,7 +10070,7 @@ export function AccountsPage() {
+     const selectedQuotaRefreshing = isManualQuotaRefreshing(selectedRow);
+     const canRefreshSelectedQuota =
+       !selectedRow.runtimeOnly &&
+-      QUOTA_PROVIDER_TYPES.has(selectedRow.provider as QuotaProviderType);
++      (canReadQoderQuota(selectedRow) || QUOTA_PROVIDER_TYPES.has(selectedRow.provider as QuotaProviderType));
+     const needsReauth = detailView.health.status === 'reauth';
+     const isConfigurationEditable =
+       !selectedRow.runtimeOnly && !configurationEditor.sharedSourceReadOnly;
+diff --git a/apps/web/src/features/accounts/model/qoderCredentialQuota.test.ts b/apps/web/src/features/accounts/model/qoderCredentialQuota.test.ts
+new file mode 100644
+index 0000000..46bdfb2
+--- /dev/null
++++ b/apps/web/src/features/accounts/model/qoderCredentialQuota.test.ts
+@@ -0,0 +1,19 @@
++import { describe, expect, it } from 'vitest';
++import { parseQoderCredits } from './qoderCredentialQuota';
++
++describe('credential list Qoder quota', () => {
++  it('accepts shared credits without a total or reset window for the pool', () => {
++    expect(
++      parseQoderCredits({
++        total_remain: 0.25,
++        packages: [{ name: 'Organization', remain: 0.25 }],
++      })
++    ).toEqual({ total: 0.25, pools: [{ name: 'Organization', remaining: 0.25 }] });
++  });
++
++  it('distinguishes a zero balance from an unavailable balance', () => {
++    expect(parseQoderCredits({ total_remain: 0, packages: [] })).toEqual({ total: 0, pools: [] });
++    expect(parseQoderCredits({ total_remain: null, packages: [] })).toBeNull();
++    expect(parseQoderCredits(null)).toBeNull();
++  });
++});
+diff --git a/apps/web/src/features/accounts/model/qoderCredentialQuota.ts b/apps/web/src/features/accounts/model/qoderCredentialQuota.ts
+new file mode 100644
+index 0000000..6f513e5
+--- /dev/null
++++ b/apps/web/src/features/accounts/model/qoderCredentialQuota.ts
+@@ -0,0 +1,107 @@
++import { useCallback, useLayoutEffect, useRef, useState } from 'react';
++import {
++  apiClient,
++  createScopedApiRequestConfig,
++  type ApiClientRequestScope,
++} from '@/services/api/client';
++import {
++  buildQuotaCredentialIdentity,
++  getQuotaCredentialStoreKey,
++} from '@/utils/quota/credentialScope';
++import type { AccountRow } from './accountRows';
++
++const providers = new Set(['qoder', 'qoder-cn', 'qoder-intl']);
++export const isQoderCredential = (row: AccountRow) => providers.has(row.provider);
++export const canReadQoderQuota = (row: AccountRow) =>
++  isQoderCredential(row) &&
++  !row.disabled &&
++  !row.runtimeOnly &&
++  Boolean(buildQuotaCredentialIdentity(row.raw).authIndex);
++export const qoderQuotaKey = (row: AccountRow) =>
++  JSON.stringify([row.provider, getQuotaCredentialStoreKey(row.raw)]);
++
++type QoderCredits = { total: number; pools: { name: string; remaining: number }[] };
++type QuotaState = { status: 'loading' | 'error' } | { status: 'success'; credits: QoderCredits };
++type Snapshot = { scope: string; entries: Record<string, QuotaState> };
++type Request = { controller: AbortController; result: Promise<boolean> };
++const empty: Snapshot['entries'] = {};
++
++export function parseQoderCredits(input: unknown): QoderCredits | null {
++  if (!input || typeof input !== 'object') return null;
++  const { total_remain: total, packages } = input as Record<string, unknown>;
++  if (typeof total !== 'number' || !Number.isFinite(total) || total < 0 || !Array.isArray(packages))
++    return null;
++  const pools = packages.flatMap((pool: unknown) => {
++    if (!pool || typeof pool !== 'object') return [];
++    const { name, remain } = pool as Record<string, unknown>;
++    return typeof name === 'string' &&
++      typeof remain === 'number' &&
++      Number.isFinite(remain) &&
++      remain >= 0
++      ? [{ name, remaining: remain }]
++      : [];
++  });
++  return { total, pools };
++}
++
++export function useQoderCredentialQuotas(scope: ApiClientRequestScope, scopeKey: string) {
++  const pending = useRef(new Map<string, Request>());
++  const [snapshot, setSnapshot] = useState<Snapshot>({ scope: scopeKey, entries: {} });
++
++  useLayoutEffect(() => {
++    const requests = pending.current;
++    return () => {
++      requests.forEach(({ controller }) => controller.abort());
++      requests.clear();
++    };
++  }, [scopeKey]);
++
++  const refresh = useCallback(
++    (row: AccountRow): Promise<boolean> => {
++      const index = buildQuotaCredentialIdentity(row.raw).authIndex;
++      if (!scopeKey || !index || !canReadQoderQuota(row)) return Promise.resolve(false);
++      const key = qoderQuotaKey(row);
++      const existing = pending.current.get(key);
++      if (existing) return existing.result;
++      const controller = new AbortController();
++      const update = (state: QuotaState) => {
++        if (controller.signal.aborted) return;
++        setSnapshot((current) => ({
++          scope: scopeKey,
++          entries: { ...(current.scope === scopeKey ? current.entries : {}), [key]: state },
++        }));
++      };
++      update({ status: 'loading' });
++      const result = Promise.resolve().then(async () => {
++        try {
++          const detail = await apiClient.get<{ credits?: unknown }>(
++            '/' + row.provider + '/account',
++            {
++              ...createScopedApiRequestConfig(scope),
++              signal: controller.signal,
++              params: { auth_index: index },
++            }
++          );
++          if (controller.signal.aborted) return false;
++          const credits = parseQoderCredits(detail?.credits);
++          if (credits) {
++            update({ status: 'success', credits });
++            return true;
++          }
++          update({ status: 'error' });
++          return false;
++        } catch {
++          update({ status: 'error' });
++          return false;
++        } finally {
++          if (pending.current.get(key)?.controller === controller) pending.current.delete(key);
++        }
++      });
++      pending.current.set(key, { controller, result });
++      return result;
++    },
++    [scope, scopeKey]
++  );
++
++  return { quota: snapshot.scope === scopeKey ? snapshot.entries : empty, refresh };
++}
+diff --git a/apps/web/src/i18n/locales/en.json b/apps/web/src/i18n/locales/en.json
+index 91aff4f..4d32653 100644
+--- a/apps/web/src/i18n/locales/en.json
++++ b/apps/web/src/i18n/locales/en.json
+@@ -2075,6 +2075,8 @@
+     "quota_subtext_used": "Used {{percent}}",
+     "quota_source_cache": "Previous check result",
+     "quota_source_observed_header": "Recent request return data",
++    "qoder_quota_unavailable": "Qoder quota is unavailable",
++    "qoder_remaining_credits": "{{amount}} Credits remaining",
+     "quota_source_none": "No quota data",
+     "quota_details_only": "Quota available in details",
+     "quota_brief_remaining": "{{percent}} left",
+diff --git a/apps/web/src/i18n/locales/ru.json b/apps/web/src/i18n/locales/ru.json
+index f006bdf..52d884e 100644
+--- a/apps/web/src/i18n/locales/ru.json
++++ b/apps/web/src/i18n/locales/ru.json
+@@ -2081,6 +2081,8 @@
+     "quota_subtext_used": "Использовано {{percent}}",
+     "quota_source_cache": "Результат предыдущей проверки",
+     "quota_source_observed_header": "Данные последнего ответа",
++    "qoder_quota_unavailable": "Квота Qoder недоступна",
++    "qoder_remaining_credits": "Осталось {{amount}} Credits",
+     "quota_source_none": "Нет данных квоты",
+     "quota_details_only": "Квота доступна в деталях",
+     "quota_brief_remaining": "Осталось {{percent}}",
+diff --git a/apps/web/src/i18n/locales/zh-CN.json b/apps/web/src/i18n/locales/zh-CN.json
+index 3d8b6a6..98f530d 100644
+--- a/apps/web/src/i18n/locales/zh-CN.json
++++ b/apps/web/src/i18n/locales/zh-CN.json
+@@ -2075,6 +2075,8 @@
+     "quota_subtext_used": "已用 {{percent}}",
+     "quota_source_cache": "上次查询结果",
+     "quota_source_observed_header": "最近请求返回信息",
++    "qoder_quota_unavailable": "暂时无法读取 Qoder 额度",
++    "qoder_remaining_credits": "剩余 {{amount}} Credits",
+     "quota_source_none": "暂无额度数据",
+     "quota_details_only": "额度仅在详情中显示",
+     "quota_brief_remaining": "剩余 {{percent}}",
+diff --git a/apps/web/src/i18n/locales/zh-TW.json b/apps/web/src/i18n/locales/zh-TW.json
+index 36082f8..a4368c8 100644
+--- a/apps/web/src/i18n/locales/zh-TW.json
++++ b/apps/web/src/i18n/locales/zh-TW.json
+@@ -2075,6 +2075,8 @@
+     "quota_subtext_used": "已用 {{percent}}",
+     "quota_source_cache": "上次查詢結果",
+     "quota_source_observed_header": "最近請求返回資訊",
++    "qoder_quota_unavailable": "暫時無法讀取 Qoder 額度",
++    "qoder_remaining_credits": "剩餘 {{amount}} Credits",
+     "quota_source_none": "暫無額度資料",
+     "quota_details_only": "額度僅在詳情中顯示",
+     "quota_brief_remaining": "剩餘 {{percent}}",

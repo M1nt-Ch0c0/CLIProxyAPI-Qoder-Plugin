@@ -136,6 +136,14 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		// Upstream QoderWork has no dedicated count_tokens API. Return
 		// unhandled-style zero estimate so clients fall back / skip.
 		return okEnvelope(pluginapi.ExecutorResponse{Payload: []byte(`{"input_tokens":0}`)})
+	case "quota.identifier":
+		return okEnvelope(identifierResponse{Identifier: providerName})
+	case "quota.describe":
+		return okEnvelope(map[string]any{"supported_providers": []string{providerName}, "display_name": "Qoder Credits", "supports_reset": false})
+	case "quota.fetch":
+		return handleQuotaFetch(request)
+	case "quota.reset":
+		return errorEnvelope("unsupported", "Qoder Credits cannot be reset by the plugin"), nil
 	case pluginabi.MethodManagementRegister:
 		// Cache host-injected BasePath so handleManagement doesn't hardcode
 		// /v0/management (v0.6.31: tolerate future host path changes).
@@ -195,6 +203,7 @@ type streamResponse struct {
 }
 
 type registrationCapability struct {
+	QuotaProvider         bool                         `json:"quota_provider"`
 	ModelProvider         bool                         `json:"model_provider"`
 	AuthProvider          bool                         `json:"auth_provider"`
 	FrontendAuthProvider  bool                         `json:"frontend_auth_provider"`
@@ -210,7 +219,7 @@ type registrationCapability struct {
 // version is the plugin's reported version. The c-shared shell owns the
 // ldflags target (-X main.version, kept in lockstep with the VERSION file)
 // and copies it in via SetBuild. This literal is the fallback for tests.
-var version = "0.8.84"
+var version = "0.8.85"
 
 // providerName is the registered plugin id. The unified default is "qoder";
 // split-channel builds rename it with -X main.providerName=qoder-intl, which
@@ -223,7 +232,7 @@ func wbRegistration() registration {
 		Metadata: pluginapi.Metadata{
 			Name:             providerName,
 			Version:          version,
-			Author:           "Sliverkiss (based on qoderwork by lovingfish)",
+			Author:           "M1nt-Ch0c0",
 			GitHubRepository: "https://github.com/M1nt-Ch0c0/CLIProxyAPI-Qoder-Plugin",
 			Logo:             pluginLogoURL,
 			ConfigFields: []pluginapi.ConfigField{
@@ -237,6 +246,7 @@ func wbRegistration() registration {
 			},
 		},
 		Capabilities: registrationCapability{
+			QuotaProvider:         true,
 			ModelProvider:         true,
 			AuthProvider:          true,
 			FrontendAuthProvider:  false,

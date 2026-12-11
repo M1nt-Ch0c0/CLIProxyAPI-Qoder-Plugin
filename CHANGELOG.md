@@ -2,6 +2,12 @@
 
 使用方法见 [README](README.md)。发行包在 [Releases](https://github.com/M1nt-Ch0c0/CLIProxyAPI-Qoder-Plugin/releases)。
 
+## 0.8.85
+
+- CPAMP 2.0.0-beta.2 新增 Qoder 多账号工作台，可查看每个账号的 Credits、资源包和每日签到状态。
+- CPAMP 凭证管理的表格、卡片和详情支持显示 Qoder Credits，并可刷新。需应用配套宿主补丁。
+- 插件市场和运行时的维护者署名更新为 M1nt-Ch0c0。
+
 ## 0.8.84
 
 拉模型名单改用桌面端现在的版本，Sonus、Cantus、Fast 会重新出现。聊天按名单填写显示名、是否推理、是否看图。签到、领权益和积分面板不再提供。
