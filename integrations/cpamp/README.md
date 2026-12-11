@@ -1,6 +1,6 @@
 # CPAMP v2 多账号面板
 
-`cpamp-v2.0.0-beta.2.patch` 适用于 CPAMP `bb85090e14b8903f27cf809e8d15bf7f65e5e895`（2.0.0-beta.2）。`qoder/` 是一起编入 Full Web 的组件、字体和吉祥物素材。新菜单需要这个宿主构建，以及本分支编译的 Qoder 插件。
+`cpamp-v2.0.0-beta.2.patch` 适用于 CPAMP `bb85090e14b8903f27cf809e8d15bf7f65e5e895`（2.0.0-beta.2）。`qoder/` 是一起编入 Full Web 的组件、字体和吉祥物素材。新菜单需要这个宿主构建，以及 Qoder 插件 0.8.85。
 
 准备两个本地检出目录。先在插件仓库根目录记录组件位置，再进入匹配版本的 CPAMP 仓库。
 
