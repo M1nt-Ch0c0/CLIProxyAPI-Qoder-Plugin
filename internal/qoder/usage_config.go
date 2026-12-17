@@ -84,6 +84,14 @@ var (
 	// CAMPAIGN_NOT_ACTIVE and is retried after the 30-min latch expires.
 	checkinRoundSeeds   map[string]string
 	checkinRoundSeedsMu sync.RWMutex
+
+	// panelPublicRead: config_yaml panel_public_read, default true.
+	// Controls whether the embedded CPAMP v2 Qoder workspace can read redacted
+	// account summaries via /v0/resource/plugins/<id>/panel-accounts and
+	// /panel-account. Set to false to restrict /panel to a static notice and
+	// return 403 on the public read endpoints.
+	panelPublicRead   = true
+	panelPublicReadMu sync.RWMutex
 )
 
 // Default URL tries localhost first (works for both bare-metal and Docker
@@ -118,6 +126,7 @@ func configure(raw []byte) error {
 	nextQueueWaitBudget := queueTotalBudget
 	nextClaimUnverified := false
 	nextRoundSeeds := ""
+	nextPanelPublicRead := true
 
 	cfgURL, cfgKey := "", ""
 	if len(raw) > 0 {
@@ -178,6 +187,9 @@ func configure(raw []byte) error {
 				}
 				if v, present := m["checkin_round_seeds"]; present {
 					nextRoundSeeds = configScalarString(v)
+				}
+				if v, present := m["panel_public_read"]; present {
+					nextPanelPublicRead = configScalarBool(v)
 				}
 			}
 			for _, line := range strings.Split(string(req.ConfigYAML), "\n") {
@@ -244,6 +256,11 @@ func configure(raw []byte) error {
 					v := strings.TrimSpace(strings.TrimPrefix(line, "checkin_round_seeds:"))
 					nextRoundSeeds = strings.Trim(v, "\"'")
 				}
+				if strings.HasPrefix(line, "panel_public_read:") {
+					v := strings.TrimSpace(strings.TrimPrefix(line, "panel_public_read:"))
+					v = strings.Trim(v, "\"'")
+					nextPanelPublicRead = v == "true" || v == "1" || v == "yes" || v == "on"
+				}
 			}
 		}
 	}
@@ -290,6 +307,10 @@ func configure(raw []byte) error {
 	claimUnverified = nextClaimUnverified
 	claimUnverifiedMu.Unlock()
 
+	panelPublicReadMu.Lock()
+	panelPublicRead = nextPanelPublicRead
+	panelPublicReadMu.Unlock()
+
 	applyRoundSeeds(nextRoundSeeds)
 
 	setStreamHeadTimeout(nextStreamHeadTimeout)
@@ -309,6 +330,14 @@ func configure(raw []byte) error {
 	resolveUsageReport(cfgURL, cfgKey)
 	ensureScheduler()
 	return nil
+}
+
+// panelPublicReadEnabled reports whether the embedded CPAMP v2 workspace may
+// read redacted account summaries through the plugin's public resource routes.
+func panelPublicReadEnabled() bool {
+	panelPublicReadMu.RLock()
+	defer panelPublicReadMu.RUnlock()
+	return panelPublicRead
 }
 
 // parseRoundSeeds turns the config scalar "intl=<uuid>,cn=<uuid>" (or

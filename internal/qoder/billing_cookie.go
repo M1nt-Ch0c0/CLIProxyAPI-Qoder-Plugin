@@ -24,11 +24,13 @@ package qoder
 // the same account deliberately share one jar (same upstream session).
 
 import (
+	"context"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 const csrfCookieName = "qoder_csrf_token"
@@ -39,9 +41,9 @@ var (
 )
 
 type billingJar struct {
-	mu           sync.Mutex
-	jar          *cookiejar.Jar
-	bootstrapped bool
+	mu            sync.Mutex
+	jar           *cookiejar.Jar
+	bootstrapOnce sync.Once
 }
 
 // absorb folds Set-Cookie headers from any billing response into the jar so
@@ -162,37 +164,37 @@ func resetBillingJars() {
 
 // bootstrapBillingSession performs the one-shot call that makes upstream emit
 // its session cookies. The response status is irrelevant — only Set-Cookie is
-// consumed — but the bootstrapped latch is deliberately set BEFORE the call so
-// a broken network cannot add a failing dial to every later billing call. If
-// the race leaves the jar empty, response absorption on the regular billing
-// fetches self-heals it.
+// consumed. Using sync.Once guarantees concurrent callers (for example
+// observePanelAccount's parallel quota + campaigns reads) wait for the single
+// handshake to finish absorbing cookies instead of racing ahead cookie-less,
+// while still ensuring a broken network cannot add a failing dial to every
+// later billing call.
 func bootstrapBillingSession(sa *storedAuth) {
 	b := billingJarFor(sa)
-	b.mu.Lock()
-	if b.bootstrapped || b.jar == nil {
-		b.mu.Unlock()
-		return
-	}
-	b.bootstrapped = true
-	b.mu.Unlock()
-
-	// Route through billingBaseFor so tests can intercept the handshake via
-	// the same override every billing call uses.
-	base := billingBaseFor(sa)
-	req, err := http.NewRequest(http.MethodGet, base+"/api/v1/me", nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Qoder")
-	req.Header.Set("Cosy-ClientType", billingClientType)
-	req.Header.Set("Cosy-Version", billingClientVer)
-	resp, err := hostHTTPDo(req)
-	if err != nil {
-		return
-	}
-	b.absorb(base, resp.Headers)
+	b.bootstrapOnce.Do(func() {
+		if b.jar == nil {
+			return
+		}
+		// Route through billingBaseFor so tests can intercept the handshake via
+		// the same override every billing call uses.
+		base := billingBaseFor(sa)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/me", nil)
+		if err != nil {
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "Qoder")
+		req.Header.Set("Cosy-ClientType", billingClientType)
+		req.Header.Set("Cosy-Version", billingClientVer)
+		resp, err := hostHTTPDo(req)
+		if err != nil {
+			return
+		}
+		b.absorb(base, resp.Headers)
+	})
 }
 
 // cookiesFor builds the Cookie header value and the CSRF token for a base URL.

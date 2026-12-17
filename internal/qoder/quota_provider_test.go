@@ -31,3 +31,30 @@ func TestQuotaContract(t *testing.T) {
 		t.Fatalf("quota metrics: %#v", metrics)
 	}
 }
+
+func TestQuotaOwnsProvider(t *testing.T) {
+	prev := providerName
+	t.Cleanup(func() { providerName = prev })
+
+	providerName = "qoder"
+	for _, valid := range []string{"qoder", " Qoder ", "qoderwork", "qoder-cn", "qoder-intl"} {
+		if !quotaOwnsProvider(valid) {
+			t.Fatalf("unified build rejected owned provider %q", valid)
+		}
+	}
+	for _, invalid := range []string{"", "other", "codex"} {
+		if quotaOwnsProvider(invalid) {
+			t.Fatalf("unified build accepted foreign provider %q", invalid)
+		}
+	}
+
+	providerName = "qoder-intl"
+	if !quotaOwnsProvider("Qoder-Intl") {
+		t.Fatal("split build rejected its own provider")
+	}
+	for _, foreign := range []string{"qoder", "qoder-cn", "other"} {
+		if quotaOwnsProvider(foreign) {
+			t.Fatalf("split build accepted foreign provider %q", foreign)
+		}
+	}
+}

@@ -1,5 +1,7 @@
-// The CPAMP menu exposes a static public document. Account reads are served
-// only through the authenticated management namespace.
+// panel_accounts.go serves redacted Qoder account observations for both the
+// authenticated management routes (/v0/management/<provider>/accounts, /account)
+// and the sandboxed CPAMP v2 plugin workspace (/v0/resource/plugins/<provider>/
+// panel-accounts, /panel-account) when panel_public_read is enabled.
 package qoder
 
 import (
@@ -24,10 +26,41 @@ type panelAccount struct {
 
 type panelDetail struct {
 	Region     string        `json:"region"`
+	Plan       string        `json:"plan,omitempty"`
 	Credits    *panelCredits `json:"credits,omitempty"`
 	Checkin    string        `json:"checkin"`
 	ObservedAt string        `json:"observed_at"`
 	Errors     []string      `json:"errors,omitempty"`
+}
+
+const (
+	panelPublicCacheTTL        = 15 * time.Second
+	panelPublicRefreshCooldown = 5 * time.Second
+	panelPublicCacheMaxEntries = 256
+)
+
+type panelPublicCacheEntry struct {
+	detail  panelDetail
+	fetched time.Time
+}
+
+type panelPublicCall struct {
+	done   chan struct{}
+	detail panelDetail
+}
+
+var (
+	panelPublicCacheMu  sync.Mutex
+	panelPublicCache    = map[string]panelPublicCacheEntry{}
+	panelPublicInflight = map[string]*panelPublicCall{}
+	panelPublicNow      = time.Now
+)
+
+func resetPanelPublicCache() {
+	panelPublicCacheMu.Lock()
+	panelPublicCache = map[string]panelPublicCacheEntry{}
+	panelPublicInflight = map[string]*panelPublicCall{}
+	panelPublicCacheMu.Unlock()
 }
 
 func panelOwnsFile(name, declared, provider string) bool {
@@ -121,34 +154,119 @@ func readPanelAccount(req pluginapi.ManagementRequest, list bool) (int, any) {
 	}
 	sa, disabled, err := panelCredential(values[0])
 	if err != nil {
-		status := http.StatusBadGateway
-		switch err {
-		case errPanelInvalid:
-			status = http.StatusUnprocessableEntity
-		case errPanelNotFound:
-			status = http.StatusNotFound
-		}
-		return status, map[string]string{"error": err.Error()}
+		return panelCredentialErrorStatus(err), map[string]string{"error": err.Error()}
 	}
 	if disabled {
-		return http.StatusOK, panelDetail{Region: authRegion(sa), Checkin: "unknown", Errors: []string{"此账号已停用。"}, ObservedAt: time.Now().UTC().Format(time.RFC3339)}
+		return http.StatusOK, panelDetail{Region: authRegion(sa), Checkin: "unknown", Errors: []string{"此账号已停用。"}, ObservedAt: panelPublicNow().UTC().Format(time.RFC3339)}
 	}
 	return http.StatusOK, observePanelAccount(sa)
+}
+
+func panelCredentialErrorStatus(err error) int {
+	switch err {
+	case errPanelInvalid:
+		return http.StatusUnprocessableEntity
+	case errPanelNotFound:
+		return http.StatusNotFound
+	default:
+		return http.StatusBadGateway
+	}
+}
+
+// readPanelResourceAccount serves the sandboxed CPAMP v2 workspace under
+// /v0/resource/plugins/<provider>/panel-accounts and /panel-account.
+// Responses are strictly redacted (never credentials, tokens, or upstream
+// bodies), gated by panel_public_read, and protected by a per-account TTL
+// cache + refresh cooldown + singleflight deduplication.
+func readPanelResourceAccount(req pluginapi.ManagementRequest, list bool) (int, any) {
+	if !panelPublicReadEnabled() {
+		return http.StatusForbidden, map[string]string{"error": "已在插件配置中关闭内置工作台的公开只读接口（panel_public_read: false）。"}
+	}
+	if list {
+		return readPanelAccount(req, true)
+	}
+	values := req.Query["auth_index"]
+	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+		return http.StatusBadRequest, map[string]string{"error": "请选择一个账号。"}
+	}
+	index := strings.TrimSpace(values[0])
+	sa, disabled, err := panelCredential(index)
+	if err != nil {
+		return panelCredentialErrorStatus(err), map[string]string{"error": err.Error()}
+	}
+	if disabled {
+		return http.StatusOK, panelDetail{Region: authRegion(sa), Checkin: "unknown", Errors: []string{"此账号已停用。"}, ObservedAt: panelPublicNow().UTC().Format(time.RFC3339)}
+	}
+	refreshVal := strings.TrimSpace(req.Query.Get("refresh"))
+	forceRefresh := refreshVal == "1" || strings.EqualFold(refreshVal, "true")
+	return http.StatusOK, observePanelAccountPublic(index, sa, forceRefresh)
+}
+
+func observePanelAccountPublic(index string, sa *storedAuth, forceRefresh bool) panelDetail {
+	cacheKey := index + "|" + billingAccountKey(sa)
+	now := panelPublicNow()
+
+	panelPublicCacheMu.Lock()
+	if entry, ok := panelPublicCache[cacheKey]; ok {
+		age := now.Sub(entry.fetched)
+		if (!forceRefresh && age < panelPublicCacheTTL) || (forceRefresh && age < panelPublicRefreshCooldown) {
+			panelPublicCacheMu.Unlock()
+			return entry.detail
+		}
+	}
+	if inflight, ok := panelPublicInflight[cacheKey]; ok {
+		panelPublicCacheMu.Unlock()
+		<-inflight.done
+		return inflight.detail
+	}
+	call := &panelPublicCall{done: make(chan struct{})}
+	panelPublicInflight[cacheKey] = call
+	panelPublicCacheMu.Unlock()
+
+	var detail panelDetail
+	completed := false
+	defer func() {
+		panelPublicCacheMu.Lock()
+		if completed {
+			fetchedAt := panelPublicNow()
+			panelPublicCache[cacheKey] = panelPublicCacheEntry{detail: detail, fetched: fetchedAt}
+			if len(panelPublicCache) > panelPublicCacheMaxEntries {
+				for k, v := range panelPublicCache {
+					if fetchedAt.Sub(v.fetched) >= panelPublicCacheTTL {
+						delete(panelPublicCache, k)
+					}
+				}
+			}
+		}
+		call.detail = detail
+		delete(panelPublicInflight, cacheKey)
+		close(call.done)
+		panelPublicCacheMu.Unlock()
+	}()
+
+	detail = observePanelAccount(sa)
+	completed = true
+	return detail
 }
 
 // panelReadJSON makes one authenticated read. Never return upstream bodies or
 // credential material to the browser.
 func panelReadJSON(ctx context.Context, sa *storedAuth, path string, dest any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, billingBaseFor(sa)+path, nil)
+	base := billingBaseFor(sa)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return errors.New("请求无效")
 	}
-	req.Header.Set("Authorization", "Bearer "+sa.Auth.AccessToken)
-	req.Header.Set("Accept", "application/json")
+	// Present desktop billing headers + per-account session cookies (acw_tc /
+	// qoder_csrf_token / X-CSRF-Token) without Cosy-Machine* headers so live
+	// accounts neither 401 with "missing cookie header" nor receive filtered
+	// showCampaign:false responses.
+	billingHeaders(req, sa)
 	resp, err := hostHTTPDo(req)
 	if err != nil {
 		return errors.New("上游暂时无法连接")
 	}
+	absorbBillingResponse(sa, base, resp)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("上游返回 HTTP %d", resp.StatusCode)
 	}
@@ -168,7 +286,7 @@ func observePanelAccount(sa *storedAuth) panelDetail {
 	var offers campaignStatusResponse
 	var reads sync.WaitGroup
 	reads.Go(func() {
-		detail.Credits, quotaErr = readPanelCredits(ctx, sa)
+		detail.Credits, detail.Plan, quotaErr = readPanelCreditsWithPlan(ctx, sa)
 	})
 	reads.Go(func() {
 		activityErr = panelReadJSON(ctx, sa, "/sash/api/v1/me/campaigns", &offers)
@@ -182,16 +300,25 @@ func observePanelAccount(sa *storedAuth) panelDetail {
 	} else {
 		detail.Checkin = panelCheckinState(offers, time.Now())
 	}
-	detail.ObservedAt = time.Now().UTC().Format(time.RFC3339)
+	detail.ObservedAt = panelPublicNow().UTC().Format(time.RFC3339)
 	return detail
 }
 
 func readPanelCredits(ctx context.Context, sa *storedAuth) (*panelCredits, error) {
+	credits, _, err := readPanelCreditsWithPlan(ctx, sa)
+	return credits, err
+}
+
+func readPanelCreditsWithPlan(ctx context.Context, sa *storedAuth) (*panelCredits, string, error) {
 	var usage panelQuotaDocument
 	if err := panelReadJSON(ctx, sa, "/api/v2/quota/usage", &usage); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return usage.credits()
+	credits, err := usage.credits()
+	if err != nil {
+		return nil, "", err
+	}
+	return credits, strings.TrimSpace(usage.UserType), nil
 }
 
 type panelPool struct {
@@ -201,7 +328,12 @@ type panelPool struct {
 	Total     *float64 `json:"total"`
 }
 
+func (p panelPool) isEmpty() bool {
+	return strings.TrimSpace(p.Name) == "" && p.Remaining == nil && p.Used == nil && p.Total == nil
+}
+
 type panelQuotaDocument struct {
+	UserType  string      `json:"userType"`
 	Base      *panelPool  `json:"userQuota"`
 	Addon     *panelPool  `json:"addOnQuota"`
 	Dedicated []panelPool `json:"dedicatedResourcePackages"`
@@ -234,12 +366,12 @@ func (doc panelQuotaDocument) credits() (*panelCredits, error) {
 		out.TotalRemain += *p.Remaining
 		return nil
 	}
-	if doc.Base != nil {
+	if doc.Base != nil && !doc.Base.isEmpty() {
 		if err := add(*doc.Base, "套餐额度"); err != nil {
 			return nil, err
 		}
 	}
-	if doc.Addon != nil {
+	if doc.Addon != nil && !doc.Addon.isEmpty() {
 		if err := add(*doc.Addon, "附加额度"); err != nil {
 			return nil, err
 		}
@@ -249,7 +381,7 @@ func (doc panelQuotaDocument) credits() (*panelCredits, error) {
 			return nil, err
 		}
 	}
-	if doc.Shared != nil {
+	if doc.Shared != nil && !doc.Shared.isEmpty() {
 		if err := add(*doc.Shared, "组织共享池"); err != nil {
 			return nil, err
 		}
@@ -258,6 +390,23 @@ func (doc panelQuotaDocument) credits() (*panelCredits, error) {
 		return nil, errors.New("上游未返回额度明细")
 	}
 	return out, nil
+}
+
+func isPanelDailyOffer(offer campaign) bool {
+	key := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(offer.CampaignKey)), "-", "_")
+	if slices.Contains([]string{"daily_check_in", "cn_daily_check_in", "intl_daily_check_in", "daily_checkin", "cn_daily_checkin", "intl_daily_checkin"}, key) {
+		return true
+	}
+	// Live Qoder daily 100-Credits rounds use rotating act-YYYYMMDD-NNN keys
+	// with actionType="CLAIM_BENEFIT" and benefit.kind="CREDITS". Exclude
+	// achievement-gated task campaigns and non-Credits rewards (coupons, Pro).
+	if strings.EqualFold(strings.TrimSpace(offer.ActionType), "CLAIM_BENEFIT") &&
+		offer.Benefit != nil &&
+		strings.EqualFold(strings.TrimSpace(offer.Benefit.Kind), "CREDITS") &&
+		strings.TrimSpace(offer.RequiredAchievementKey) == "" {
+		return true
+	}
+	return false
 }
 
 func panelCheckinState(offers campaignStatusResponse, now time.Time) string {
@@ -269,10 +418,7 @@ func panelCheckinState(offers campaignStatusResponse, now time.Time) string {
 	}
 	state := ""
 	for _, offer := range offers.Campaigns {
-		// An unrelated offer alongside the daily one can also be CLAIMED.
-		// Opaque activity keys do not identify a daily check-in.
-		key := strings.ReplaceAll(strings.ToLower(offer.CampaignKey), "-", "_")
-		if !slices.Contains([]string{"daily_check_in", "cn_daily_check_in", "intl_daily_check_in", "daily_checkin", "cn_daily_checkin", "intl_daily_checkin"}, key) {
+		if !isPanelDailyOffer(offer) {
 			continue
 		}
 		nowAt := now.UnixMilli()
@@ -280,12 +426,12 @@ func panelCheckinState(offers campaignStatusResponse, now time.Time) string {
 			continue
 		}
 		var current string
-		switch strings.ToUpper(offer.ClaimStatus) {
+		switch strings.ToUpper(strings.TrimSpace(offer.ClaimStatus)) {
 		case "CLAIMED", "ALREADY_CLAIMED":
 			current = "claimed"
 		case "CLAIMABLE":
 			current = "claimable"
-		case "DISABLED", "UNAVAILABLE", "INELIGIBLE":
+		case "DISABLED", "UNAVAILABLE", "INELIGIBLE", "NOT_CLAIMABLE", "NOT_ELIGIBLE", "EXPIRED", "OUT_OF_STOCK":
 			current = "unavailable"
 		default:
 			return "unknown"

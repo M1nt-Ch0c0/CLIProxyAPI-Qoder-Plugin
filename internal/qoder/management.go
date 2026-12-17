@@ -92,12 +92,14 @@ type managementRegistrationResponse struct {
 	Resources []resourceRoute   `json:"resources,omitempty"`
 }
 
-// managementBasePathCache holds the host-injected BasePath so handleManagement
-// doesn't hardcode /v0/management. Falls back to the historical default if the
-// host doesn't provide one (older CPA builds).
+// managementBasePathCache and resourceBasePathCache hold host-injected paths
+// so handleManagement doesn't hardcode /v0/management or /v0/resource/plugins.
 var (
 	managementBasePathCache   = "/v0/management"
 	managementBasePathCacheMu sync.RWMutex
+
+	resourceBasePathCache   = ""
+	resourceBasePathCacheMu sync.RWMutex
 )
 
 func loadedManagementBasePath() string {
@@ -116,11 +118,53 @@ func setManagementBasePath(p string) {
 	managementBasePathCacheMu.Unlock()
 }
 
+func loadedResourceBasePath() string {
+	resourceBasePathCacheMu.RLock()
+	p := resourceBasePathCache
+	resourceBasePathCacheMu.RUnlock()
+	if p != "" {
+		return p
+	}
+	return "/v0/resource/plugins/" + providerName
+}
+
+func setResourceBasePath(p string) {
+	p = strings.TrimRight(strings.TrimSpace(p), "/")
+	resourceBasePathCacheMu.Lock()
+	resourceBasePathCache = p
+	resourceBasePathCacheMu.Unlock()
+}
+
+func pluginLogoPath() string {
+	return loadedResourceBasePath() + "/logo.png"
+}
+
+func matchResourceSubpath(path string) (string, bool) {
+	for _, prefix := range []string{loadedResourceBasePath(), "/v0/resource/plugins/" + providerName} {
+		if prefix == "" {
+			continue
+		}
+		if path == prefix {
+			return "", true
+		}
+		if strings.HasPrefix(path, prefix+"/") {
+			return strings.TrimPrefix(path, prefix), true
+		}
+	}
+	return "", false
+}
+
 func managementRegistration() managementRegistrationResponse {
 	base := "/plugins/" + providerName
 	panelBase := "/" + providerName
 	return managementRegistrationResponse{
-		Resources: []resourceRoute{{Path: "/panel", Menu: "Qoder", Description: "账号、额度与每日签到状态。"}},
+		Resources: []resourceRoute{
+			{Path: "/panel", Menu: "Qoder", Description: "账号、额度与每日签到状态。"},
+			{Path: "/logo.png", Description: "Qoder 插件图标。"},
+			{Path: "/qbot.svg", Description: "Qoder 账号工作台装饰图标。"},
+			{Path: "/panel-accounts", Description: "工作台只读账号列表。"},
+			{Path: "/panel-account", Description: "工作台只读账号详情。"},
+		},
 		Routes: []managementRoute{
 			{Method: http.MethodGet, Path: panelBase + "/accounts", Description: "查看 Qoder 账号列表。"},
 			{Method: http.MethodGet, Path: panelBase + "/account", Description: "查看所选账号的额度与签到状态。"},
@@ -142,11 +186,11 @@ func handleManagement(raw []byte) ([]byte, error) {
 	}
 	path := strings.TrimRight(req.Path, "/")
 
-	// Browser UI resource routes (unauthenticated).
-	resPrefix := "/v0/resource/plugins/" + providerName
-	if req.Method == http.MethodGet && (path == resPrefix || strings.HasPrefix(path, resPrefix+"/")) {
-		sub := strings.TrimPrefix(path, resPrefix)
-		return okEnvelope(mgmtHTMLResponse(servePanel(sub)))
+	// Browser UI resource routes (sandboxed iframe + same-origin static assets).
+	if req.Method == http.MethodGet {
+		if sub, ok := matchResourceSubpath(path); ok {
+			return okEnvelope(servePanelResource(req, sub))
+		}
 	}
 
 	// Plugin-layer auth + rate limit for mutating endpoints.

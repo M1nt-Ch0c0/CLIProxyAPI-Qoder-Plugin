@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qoder 账号工作台</title>
+<script>
+(function(){
+  var locked=false;
+  function apply(theme){
+    var dark=theme==="dark";
+    document.documentElement.dataset.theme=dark?"dark":"light";
+    document.documentElement.style.colorScheme=dark?"dark":"light";
+  }
+  var mq=window.matchMedia?window.matchMedia("(prefers-color-scheme: dark)"):null;
+  if(mq){
+    apply(mq.matches?"dark":"light");
+    if(mq.addEventListener){
+      mq.addEventListener("change",function(e){if(!locked)apply(e.matches?"dark":"light");});
+    }
+  }
+  window.addEventListener("message",function(e){
+    var d=e&&e.data;
+    if(!d||d.type!=="cpamp:plugin-theme")return;
+    locked=true;
+    apply(d.theme==="dark"||d.themeAttribute==="dark"?"dark":"light");
+  });
+})();
+</script>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --paper:#fbfdf9;
+  --ink:#172f25;
+  --muted:#4f6559;
+  --line:#cad7cd;
+  --selected:#e0f2e4;
+  --accent:#255a41;
+  --banner-bg:#d4eed8;
+  --banner-ink:#183f2d;
+  --badge-bg:rgba(37,90,65,0.1);
+  --warn-bg:rgba(180,83,9,0.09);
+  --warn-ink:#92400e;
+  --err-bg:rgba(185,28,28,0.08);
+  --err-ink:#991b1b;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --paper:#14231c;
+  --ink:#ecf6ed;
+  --muted:#acc4b5;
+  --line:#395041;
+  --selected:#233e30;
+  --accent:#abe1b7;
+  --banner-bg:#1c3528;
+  --banner-ink:#e6f6e9;
+  --badge-bg:rgba(171,225,183,0.14);
+  --warn-bg:rgba(245,158,11,0.14);
+  --warn-ink:#fcd34d;
+  --err-bg:rgba(248,113,113,0.14);
+  --err-ink:#fca5a5;
+  color-scheme:dark;
+}
+html,body{
+  margin:0;
+  width:100%;
+  min-height:100%;
+  background:var(--paper);
+  color:var(--ink);
+  font:15px/1.55 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+.panel{
+  min-height:100vh;
+  background:var(--paper);
+  color:var(--ink);
+  container-type:inline-size;
+  display:flex;
+  flex-direction:column;
+}
+h1,h2,h3,p,dl,dd{margin:0}
+h1{font-size:clamp(26px,3.8cqw,40px);letter-spacing:-0.03em;line-height:1.2}
+h2{font-size:20px;line-height:1.4;overflow-wrap:anywhere}
+h3{font-size:15px;font-weight:600}
+p,small{color:var(--muted)}
+small{font-size:13px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+button:focus-visible{outline:3px solid #178455;outline-offset:2px}
+::selection{color:#10281e;background:#bdf2bb}
+.banner{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  background:var(--banner-bg);
+  color:var(--banner-ink);
+  padding:22px clamp(20px,4.5cqw,56px);
+  overflow:hidden;
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:14px;min-width:0}
+.logo{width:46px;height:46px;border-radius:11px;display:block;flex-shrink:0;object-fit:contain}
+.subtitle{margin-top:4px;font-size:13px;color:var(--banner-ink);opacity:.82}
+.mascot{width:clamp(76px,10cqw,124px);height:auto;transform:rotate(8deg);margin-right:2cqw;flex-shrink:0}
+.workspace{
+  display:grid;
+  grid-template-columns:minmax(200px,28%) minmax(0,1fr);
+  flex:1;
+}
+.sidebar,.detail{min-width:0;padding:clamp(18px,3cqw,34px)}
+.sidebar{border-right:1px solid var(--line)}
+.listHeading,.top,.foot,.pools>div,.dailyHead{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+.listHeading{margin-bottom:16px}
+.listHeading h2{font-size:16px}
+.listHeading span{font-weight:650;color:var(--muted)}
+.accountList{display:flex;flex-direction:column;gap:4px}
+.account{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:3px;
+  width:100%;
+  text-align:left;
+  border:1px solid transparent;
+  border-radius:9px;
+  padding:11px 13px;
+  background:transparent;
+  transition:background .15s ease,border-color .15s ease;
+}
+.account span{overflow-wrap:anywhere;font-weight:620}
+.account:hover{background:var(--selected)}
+.account[aria-pressed="true"]{background:var(--selected);border-color:var(--line)}
+.top{align-items:flex-start;margin-bottom:20px}
+.metaRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px}
+.badge{
+  display:inline-flex;
+  align-items:center;
+  padding:2px 8px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:600;
+  color:var(--accent);
+  background:var(--badge-bg);
+}
+.refresh{
+  background:transparent;
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:7px 14px;
+  flex-shrink:0;
+  transition:background .15s ease;
+}
+.refresh:hover:not(:disabled){background:var(--selected)}
+.balance{border-top:1px solid var(--line);padding:20px 0 10px}
+.total{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  margin:4px 0 16px;
+  color:var(--accent);
+  flex-wrap:wrap;
+}
+.total strong{
+  font-size:clamp(34px,5.2cqw,58px);
+  font-weight:650;
+  letter-spacing:-0.035em;
+  line-height:1.15;
+  overflow-wrap:anywhere;
+}
+.total span{font-size:17px;font-weight:550}
+.total b{font-size:24px}
+.pools{padding:0}
+.pools>div{padding:9px 0;border-top:1px solid var(--line)}
+.pools dt{color:var(--muted);overflow-wrap:anywhere}
+.pools dd{font-weight:650;white-space:nowrap}
+.daily{
+  background:var(--selected);
+  padding:16px 20px;
+  border-radius:10px;
+  margin:12px 0 18px;
+}
+.dailyHead strong{color:var(--accent);font-size:14px}
+.daily p{margin-top:6px;font-size:14px}
+.helpRow{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 10px;
+  margin-top:10px;
+  padding-top:10px;
+  border-top:1px solid var(--line);
+  font-size:13px;
+}
+.helpUrl{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:12px;
+  color:var(--accent);
+  overflow-wrap:anywhere;
+  user-select:all;
+}
+.copyBtn{
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:3px 9px;
+  font-size:12px;
+  color:var(--ink);
+}
+.copyBtn:hover{background:var(--banner-bg)}
+.foot{color:var(--muted);font-size:13px}
+.notice{
+  margin-top:12px;
+  padding:10px 13px;
+  border-radius:8px;
+  font-size:13px;
+  line-height:1.5;
+}
+.notice.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.notice.err{background:var(--err-bg);color:var(--err-ink)}
+.statusText{padding:6px 0;font-size:14px}
+[hidden]{display:none !important}
+@container (max-width:610px){
+  .workspace{display:block}
+  .sidebar{border-right:none;border-bottom:1px solid var(--line)}
+  .accountList{max-height:190px;overflow-y:auto}
+  .listHeading{margin-bottom:8px}
+  .account{flex-direction:row;align-items:center;justify-content:space-between}
+  .account small{flex-shrink:0}
+  .mascot{margin-right:0}
+}
+@media (max-width:610px){
+  .workspace{display:block}
+  .sidebar{border-right:none;border-bottom:1px solid var(--line)}
+  .mascot{display:none}
+}
+</style>
+</head>
+<body>
+<section class="panel" aria-label="Qoder 账号工作台">
+  <header class="banner">
+    <div class="brand">
+      <img id="logoImg" class="logo" src="./logo.png" alt="Qoder">
+      <div>
+        <h1>Qoder 账号工作台</h1>
+        <p class="subtitle">只读查看已接入账号的 Credits 余额与每日签到窗口状态</p>
+      </div>
+    </div>
+    <img id="mascotImg" class="mascot" src="./qbot.svg" alt="">
+  </header>
+  <div class="workspace">
+    <aside aria-label="Qoder 账号" class="sidebar">
+      <div class="listHeading">
+        <h2>我的账号</h2>
+        <span id="accountCount">—</span>
+      </div>
+      <div id="accountList" class="accountList"></div>
+      <p id="listStatus" class="statusText" role="status">正在读取账号…</p>
+    </aside>
+    <article class="detail">
+      <div class="top">
+        <div>
+          <h2 id="detailTitle">账号详情</h2>
+          <div id="detailMeta" class="metaRow" hidden></div>
+        </div>
+        <button id="refreshBtn" type="button" class="refresh">刷新状态</button>
+      </div>
+      <div id="detailBody">
+        <p class="statusText">选择账号后查看额度和签到状态。</p>
+      </div>
+    </article>
+  </div>
+</section>
+<script>
+(function(){
+  "use strict";
+
+  function resolveResourceBase(){
+    var href=String(window.location.href||"");
+    var clean=href.split("#")[0].split("?")[0].replace(/\/+$/,"");
+    clean=clean.replace(/\/panel(?:\.html)?$/i,"");
+    return clean;
+  }
+
+  var resourceBase=resolveResourceBase();
+  var logoImg=document.getElementById("logoImg");
+  var mascotImg=document.getElementById("mascotImg");
+  if(resourceBase){
+    logoImg.src=resourceBase+"/logo.png";
+    mascotImg.src=resourceBase+"/qbot.svg";
+  }
+
+  var prettyNumber=new Intl.NumberFormat("zh-CN",{maximumFractionDigits:2});
+  var prettyTime=new Intl.DateTimeFormat("zh-CN",{
+    month:"numeric",
+    day:"numeric",
+    hour:"2-digit",
+    minute:"2-digit"
+  });
+  var checkinLabels={
+    claimed:"本期已领取",
+    claimable:"可前往领取",
+    unavailable:"暂无可领取活动",
+    unknown:"状态未知"
+  };
+
+  function formatCredits(value){
+    return value>0&&value<0.01?"<0.01":prettyNumber.format(value);
+  }
+  function formatTime(value){
+    var ms=Date.parse(value||"");
+    return Number.isFinite(ms)?prettyTime.format(ms):"—";
+  }
+  function regionLabel(region){
+    if(region==="intl"||region==="global")return "国际版";
+    if(region==="cn")return "国内版";
+    return "";
+  }
+  function docsURL(region){
+    return region==="cn"
+      ?"https://docs.qoder.cn/events/100credits"
+      :"https://docs.qoder.com/zh/events/100credits";
+  }
+  function el(tag,className,text){
+    var node=document.createElement(tag);
+    if(className)node.className=className;
+    if(text!==undefined)node.textContent=text;
+    return node;
+  }
+  function clear(node){
+    while(node.firstChild)node.removeChild(node.firstChild);
+  }
+  function copyText(text,btn){
+    function done(){
+      var prev=btn.textContent;
+      btn.textContent="已复制";
+      window.setTimeout(function(){btn.textContent=prev;},1600);
+    }
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done).catch(fallbackCopy);
+      return;
+    }
+    fallbackCopy();
+    function fallbackCopy(){
+      try{
+        var ta=document.createElement("textarea");
+        ta.value=text;
+        ta.setAttribute("readonly","");
+        ta.style.position="fixed";
+        ta.style.opacity="0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        done();
+      }catch(_){}
+    }
+  }
+
+  var accountListEl=document.getElementById("accountList");
+  var accountCountEl=document.getElementById("accountCount");
+  var listStatusEl=document.getElementById("listStatus");
+  var detailTitleEl=document.getElementById("detailTitle");
+  var detailMetaEl=document.getElementById("detailMeta");
+  var detailBodyEl=document.getElementById("detailBody");
+  var refreshBtn=document.getElementById("refreshBtn");
+
+  var state={
+    accounts:[],
+    selected:"",
+    listLoaded:false,
+    listError:"",
+    detailLoading:false,
+    detailError:"",
+    detail:null
+  };
+  var listAbort=null;
+  var detailAbort=null;
+  var listSeq=0;
+  var detailSeq=0;
+
+  function activeAccount(){
+    for(var i=0;i<state.accounts.length;i++){
+      if(state.accounts[i].auth_index===state.selected)return state.accounts[i];
+    }
+    return state.accounts[0]||null;
+  }
+
+  function renderSidebar(){
+    clear(accountListEl);
+    accountCountEl.textContent=state.listLoaded?String(state.accounts.length):"—";
+    var current=activeAccount();
+    var currentIdx=current?current.auth_index:"";
+    for(var i=0;i<state.accounts.length;i++){
+      (function(item){
+        var btn=el("button","account");
+        btn.type="button";
+        btn.setAttribute("aria-pressed",item.auth_index===currentIdx?"true":"false");
+        btn.appendChild(el("span","",item.name||item.auth_index));
+        btn.appendChild(el("small","",item.disabled?"已停用":"已接入"));
+        btn.addEventListener("click",function(){
+          if(state.selected===item.auth_index&&state.detail&&!state.detailError)return;
+          state.selected=item.auth_index;
+          renderSidebar();
+          loadDetail(false);
+        });
+        accountListEl.appendChild(btn);
+      })(state.accounts[i]);
+    }
+    if(!state.listLoaded&&!state.listError){
+      listStatusEl.hidden=false;
+      listStatusEl.className="statusText";
+      listStatusEl.setAttribute("role","status");
+      listStatusEl.textContent="正在读取账号…";
+    }else if(state.listError){
+      listStatusEl.hidden=false;
+      listStatusEl.className="notice err";
+      listStatusEl.setAttribute("role","alert");
+      listStatusEl.textContent=state.listError;
+    }else if(state.accounts.length===0){
+      listStatusEl.hidden=false;
+      listStatusEl.className="statusText";
+      listStatusEl.setAttribute("role","status");
+      listStatusEl.textContent="暂无账号。请在 CPAMP 的 OAuth 登录页添加 Qoder 账号。";
+    }else{
+      listStatusEl.hidden=true;
+    }
+  }
+
+  function renderDetail(){
+    var acct=activeAccount();
+    detailTitleEl.textContent=acct?(acct.name||acct.auth_index):"账号详情";
+    refreshBtn.disabled=state.detailLoading||(!state.listLoaded&&!state.listError);
+
+    clear(detailMetaEl);
+    if(state.detail&&acct&&!acct.disabled){
+      var regionText=regionLabel(state.detail.region);
+      if(regionText)detailMetaEl.appendChild(el("span","badge",regionText));
+      if(state.detail.plan)detailMetaEl.appendChild(el("span","badge",state.detail.plan));
+    }
+    detailMetaEl.hidden=detailMetaEl.childNodes.length===0;
+
+    clear(detailBodyEl);
+    if(!acct){
+      detailBodyEl.appendChild(el("p","statusText",state.listLoaded?"暂无账号可查看。":"选择账号后查看额度和签到状态。"));
+      return;
+    }
+    if(acct.disabled){
+      detailBodyEl.appendChild(el("p","statusText","此账号已停用。停用账号不会触发上游查询。"));
+      return;
+    }
+    if(state.detailLoading&&!state.detail){
+      var loading=el("p","statusText","正在同步账号状态…");
+      loading.setAttribute("role","status");
+      detailBodyEl.appendChild(loading);
+      return;
+    }
+    if(state.detailError&&!state.detail){
+      var errEl=el("p","notice err",state.detailError);
+      errEl.setAttribute("role","alert");
+      detailBodyEl.appendChild(errEl);
+      return;
+    }
+    var detail=state.detail;
+    if(!detail){
+      detailBodyEl.appendChild(el("p","statusText","正在同步账号状态…"));
+      return;
+    }
+    if(state.detailLoading){
+      var syncing=el("p","statusText","正在刷新最新状态…");
+      syncing.setAttribute("role","status");
+      detailBodyEl.appendChild(syncing);
+    }
+
+    var balance=el("section","balance");
+    balance.appendChild(el("h3","","账号可见额度"));
+    var total=el("div","total");
+    var credits=detail.credits;
+    if(credits&&typeof credits.total_remain==="number"&&Number.isFinite(credits.total_remain)){
+      total.appendChild(el("strong","",formatCredits(credits.total_remain)));
+      total.appendChild(el("span","","Credits"));
+    }else{
+      total.appendChild(el("b","","余额未知"));
+    }
+    balance.appendChild(total);
+
+    if(credits&&Array.isArray(credits.packages)&&credits.packages.length>0){
+      var dl=el("dl","pools");
+      for(var i=0;i<credits.packages.length;i++){
+        var pool=credits.packages[i];
+        var row=el("div");
+        row.appendChild(el("dt","",pool.name||("额度池 "+(i+1))));
+        var remainText=typeof pool.remain==="number"&&Number.isFinite(pool.remain)?formatCredits(pool.remain):"—";
+        row.appendChild(el("dd","",remainText));
+        dl.appendChild(row);
+      }
+      balance.appendChild(dl);
+    }
+    detailBodyEl.appendChild(balance);
+
+    var daily=el("section","daily");
+    var dailyHead=el("div","dailyHead");
+    dailyHead.appendChild(el("h3","","每日签到"));
+    dailyHead.appendChild(el("strong","",checkinLabels[detail.checkin]||checkinLabels.unknown));
+    daily.appendChild(dailyHead);
+
+    var hint="活动资格和领取状态以当前账号的 Qoder 客户端为准。";
+    if(detail.checkin==="claimed"){
+      hint="当前活动窗口的签到已由上游确认。";
+    }else if(detail.checkin==="claimable"){
+      hint="打开对应账号的 Qoder 客户端领取，再点击右上角「刷新状态」。";
+    }
+    daily.appendChild(el("p","",hint));
+
+    var url=docsURL(detail.region);
+    var helpRow=el("div","helpRow");
+    helpRow.appendChild(el("small","","官方领取说明："));
+    helpRow.appendChild(el("span","helpUrl",url));
+    var copyBtn=el("button","copyBtn","复制链接");
+    copyBtn.type="button";
+    copyBtn.addEventListener("click",function(){copyText(url,copyBtn);});
+    helpRow.appendChild(copyBtn);
+    daily.appendChild(helpRow);
+    detailBodyEl.appendChild(daily);
+
+    var foot=el("div","foot");
+    foot.appendChild(el("span","","最近查询"));
+    var timeEl=el("time","",formatTime(detail.observed_at));
+    if(detail.observed_at)timeEl.dateTime=detail.observed_at;
+    foot.appendChild(timeEl);
+    detailBodyEl.appendChild(foot);
+
+    if(Array.isArray(detail.errors)&&detail.errors.length>0){
+      var warn=el("p","notice warn","部分状态暂时无法读取（"+detail.errors.join("；")+"），可稍后刷新。");
+      warn.setAttribute("role","status");
+      detailBodyEl.appendChild(warn);
+    }
+  }
+
+  function fetchJSON(url,signal){
+    return fetch(url,{method:"GET",credentials:"omit",cache:"no-store",signal:signal})
+      .then(function(resp){
+        return resp.text().then(function(text){
+          var parsed=null;
+          try{parsed=text?JSON.parse(text):null;}catch(_){}
+          if(!resp.ok){
+            var msg=(parsed&&typeof parsed.error==="string"&&parsed.error)||("请求失败（HTTP "+resp.status+"）");
+            throw new Error(msg);
+          }
+          if(!parsed||typeof parsed!=="object")throw new Error("响应数据格式异常");
+          return parsed;
+        });
+      });
+  }
+
+  function loadDetail(forceRefresh){
+    var acct=activeAccount();
+    if(detailAbort){detailAbort.abort();detailAbort=null;}
+    detailSeq++;
+    var seq=detailSeq;
+    if(!acct||acct.disabled){
+      state.detailLoading=false;
+      state.detailError="";
+      state.detail=null;
+      renderDetail();
+      return;
+    }
+    state.detailLoading=true;
+    state.detailError="";
+    if(!forceRefresh)state.detail=null;
+    renderDetail();
+
+    var controller=new AbortController();
+    detailAbort=controller;
+    var url=resourceBase+"/panel-account?auth_index="+encodeURIComponent(acct.auth_index)+(forceRefresh?"&refresh=1":"");
+    fetchJSON(url,controller.signal)
+      .then(function(data){
+        if(seq!==detailSeq)return;
+        state.detailLoading=false;
+        state.detailError="";
+        state.detail=data;
+        renderDetail();
+      })
+      .catch(function(err){
+        if(seq!==detailSeq||controller.signal.aborted)return;
+        state.detailLoading=false;
+        state.detailError=(err&&err.message)||"账号详情读取失败，请刷新重试。";
+        renderDetail();
+      });
+  }
+
+  function loadAccounts(forceRefresh){
+    if(listAbort){listAbort.abort();listAbort=null;}
+    listSeq++;
+    var seq=listSeq;
+    state.listError="";
+    if(!state.listLoaded)renderSidebar();
+
+    var controller=new AbortController();
+    listAbort=controller;
+    fetchJSON(resourceBase+"/panel-accounts",controller.signal)
+      .then(function(data){
+        if(seq!==listSeq)return;
+        if(!Array.isArray(data.accounts))throw new Error("账号列表格式异常");
+        state.accounts=data.accounts;
+        state.listLoaded=true;
+        state.listError="";
+        var acct=activeAccount();
+        state.selected=acct?acct.auth_index:"";
+        renderSidebar();
+        loadDetail(forceRefresh);
+      })
+      .catch(function(err){
+        if(seq!==listSeq||controller.signal.aborted)return;
+        state.listLoaded=false;
+        state.listError=(err&&err.message)||"账号列表读取失败，请刷新重试。";
+        state.detailLoading=false;
+        renderSidebar();
+        renderDetail();
+      });
+  }
+
+  refreshBtn.addEventListener("click",function(){
+    loadAccounts(true);
+  });
+
+  // Both regional campaigns open a new daily window at 10:00 UTC+8 (02:00 UTC).
+  (function scheduleWindowRefresh(){
+    var day=24*60*60*1000;
+    var openingUTC=2*60*60*1000;
+    function windowNumber(){return Math.floor((Date.now()-openingUTC)/day);}
+    var current=windowNumber();
+    var timer=0;
+    function check(){
+      var next=windowNumber();
+      if(next!==current&&document.visibilityState==="visible"){
+        current=next;
+        loadAccounts(true);
+      }
+      window.clearTimeout(timer);
+      timer=window.setTimeout(check,(next+1)*day+openingUTC-Date.now()+100);
+    }
+    check();
+    document.addEventListener("visibilitychange",check);
+  })();
+
+  loadAccounts(false);
+})();
+</script>
+</body>
+</html>

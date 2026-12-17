@@ -1,8 +1,26 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Qoder 账号工作台</title>
-<style>body{color-scheme:light dark;font:16px/1.65 system-ui,"PingFang SC",sans-serif;margin:32px;max-width:38em}h1{font-size:26px}code{overflow-wrap:anywhere}</style>
-<h1>Qoder 账号工作台</h1>
-<p>请安装此插件版本配套的 CPAMP 控制台组件，再从插件菜单打开账号工作台。</p>
-<p>组件和安装步骤位于插件仓库的 <code>integrations/cpamp</code> 目录。</p>
+<style>
+:root{color-scheme:light dark;--bg:#fbfdf9;--ink:#172f25;--muted:#4f6559;--line:#cad7cd;--card:#eef7f0}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14231c;--ink:#ecf6ed;--muted:#acc4b5;--line:#395041;--card:#1e3529}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14231c;--ink:#ecf6ed;--muted:#acc4b5;--line:#395041;--card:#1e3529}}
+body{margin:0;padding:32px;background:var(--bg);color:var(--ink);font:15px/1.65 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:40em;padding:24px 28px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+h1{margin:0 0 12px;font-size:24px;line-height:1.3}
+p{margin:0 0 10px;color:var(--muted)}
+p:last-child{margin-bottom:0}
+code{padding:1px 6px;border-radius:6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);overflow-wrap:anywhere}
+</style>
+<script>
+window.addEventListener("message",function(e){var d=e&&e.data;if(!d||d.type!=="cpamp:plugin-theme")return;document.documentElement.dataset.theme=d.theme==="dark"||d.themeAttribute==="dark"?"dark":"light";});
+</script>
+<main>
+<h1>Qoder 账号工作台已限制公开读取</h1>
+<p>当前插件配置已关闭内置工作台的只读接口（<code>panel_public_read: false</code>）。</p>
+<p>如需在 CPAMP 侧边栏直接打开内置 Qoder 工作台，请在插件设置中开启 <code>panel_public_read</code>；关闭期间仍可在 CPAMP「凭证管理」页面通过原生额度接口查看和刷新 Qoder Credits，或经由已认证管理接口访问。</p>
+</main>
 </html>
+
