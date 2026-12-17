@@ -5,6 +5,7 @@ package qoder
 import (
 	_ "embed"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -260,15 +261,54 @@ func summarizeCredits(accounts []wbAccount) map[string]any {
 	}
 }
 
-// Web panel (self-contained HTML, no external assets)
+// Web panel & embedded static assets (self-contained, zero external fetches)
 // -----------------------------------------------------------------------------
 
-func servePanel(sub string) []byte {
-	if sub != "" && sub != "/" && sub != "/panel" && sub != "/panel.html" {
-		return []byte("<h1>404</h1>")
+func servePanelResource(req pluginapi.ManagementRequest, sub string) pluginapi.ManagementResponse {
+	switch sub {
+	case "", "/", "/panel", "/panel.html":
+		body := panelWorkspaceHTML
+		if !panelPublicReadEnabled() {
+			body = panelEntryHTML
+		}
+		resp := mgmtHTMLResponse(body)
+		resp.Headers.Set("Cache-Control", "no-store")
+		return resp
+	case "/logo.png":
+		h := http.Header{}
+		h.Set("Content-Type", "image/png")
+		h.Set("Cache-Control", "public, max-age=86400")
+		return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: h, Body: panelLogoPNG}
+	case "/qbot.svg":
+		h := http.Header{}
+		h.Set("Content-Type", "image/svg+xml; charset=utf-8")
+		h.Set("Cache-Control", "public, max-age=86400")
+		return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: h, Body: panelQbotSVG}
+	case "/panel-accounts":
+		status, payload := readPanelResourceAccount(req, true)
+		resp := mgmtJSONResponse(status, payload)
+		resp.Headers.Set("Cache-Control", "no-store")
+		return resp
+	case "/panel-account":
+		status, payload := readPanelResourceAccount(req, false)
+		resp := mgmtJSONResponse(status, payload)
+		resp.Headers.Set("Cache-Control", "no-store")
+		return resp
+	default:
+		h := http.Header{}
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		return pluginapi.ManagementResponse{StatusCode: http.StatusNotFound, Headers: h, Body: []byte("not found")}
 	}
-	return panelHTML
 }
 
+//go:embed panel-workspace.html
+var panelWorkspaceHTML []byte
+
 //go:embed panel-entry.html
-var panelHTML []byte
+var panelEntryHTML []byte
+
+//go:embed assets/qoder-logo.png
+var panelLogoPNG []byte
+
+//go:embed assets/qbot.svg
+var panelQbotSVG []byte

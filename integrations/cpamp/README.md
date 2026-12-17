@@ -1,6 +1,20 @@
 # CPAMP v2 多账号面板
 
-`cpamp-v2.0.0-beta.2.patch` 适用于 CPAMP `bb85090e14b8903f27cf809e8d15bf7f65e5e895`（2.0.0-beta.2）。`qoder/` 是一起编入 Full Web 的组件、字体和吉祥物素材。新菜单需要这个宿主构建，以及 Qoder 插件 0.8.85。
+## 官方 CPAMP `v2.0.0-beta.5` 及以上版本（推荐，零补丁）
+
+从插件 `0.8.86` 开始，**无需对 CPAMP 源码打补丁或重新编译宿主**：
+
+- 插件通过同源资源路由内置了自包含的 Qoder 账号工作台（`/v0/resource/plugins/<id>/panel`）与插件图标（`/v0/resource/plugins/<id>/logo.png`），兼容官方 CPAMP `v2.0.0-beta.5`–`beta.7` 的沙箱隔离策略与浅色/深色主题同步。
+- CPAMP `v2.0.0-beta.5+` 已原生接入 CPA v8 `QuotaProvider`，凭证管理页面可直接显示与刷新 Qoder Credits。
+- 如需限制工作台的公开只读资源接口，可在插件配置中设置 `panel_public_read: false`（关闭后 `/panel` 仅返回静态说明页，`/panel-accounts` 与 `/panel-account` 返回 `403`，凭证管理原生额度接口和 `/v0/management/<id>/accounts`、`/account` 仍可正常使用）。
+
+---
+
+## 历史版本补丁（仅适用于 CPAMP `v2.0.0-beta.2`）
+
+以下内容仅保留供仍在使用旧版 CPAMP `bb85090e14b8903f27cf809e8d15bf7f65e5e895`（`2.0.0-beta.2`）的环境参考；新版 CPAMP（`v2.0.0-beta.5+`）**不要**应用此补丁。
+
+`cpamp-v2.0.0-beta.2.patch` 适用于 CPAMP `bb85090e14b8903f27cf809e8d15bf7f65e5e895`（2.0.0-beta.2）。`qoder/` 是一起编入 Full Web 的组件、字体和吉祥物素材。
 
 准备两个本地检出目录。先在插件仓库根目录记录组件位置，再进入匹配版本的 CPAMP 仓库。
 

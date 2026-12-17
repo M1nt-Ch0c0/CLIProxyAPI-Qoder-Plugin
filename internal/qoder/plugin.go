@@ -21,8 +21,7 @@ import (
 )
 
 const (
-	authFileName  = "qoder.json"
-	pluginLogoURL = "https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/QoderWork.png"
+	authFileName = "qoder.json"
 	// QoderWork CN: OpenAPI for auth/billing, gateway for COSY-signed inference.
 	// See /root/qoderwork/KNOWLEDGE.md §1-§5.
 	upstreamBaseCN = "https://openapi.qoder.com.cn"
@@ -145,12 +144,15 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 	case "quota.reset":
 		return errorEnvelope("unsupported", "Qoder Credits cannot be reset by the plugin"), nil
 	case pluginabi.MethodManagementRegister:
-		// Cache host-injected BasePath so handleManagement doesn't hardcode
-		// /v0/management (v0.6.31: tolerate future host path changes).
+		// Cache host-injected BasePath and ResourceBasePath so handleManagement
+		// doesn't hardcode /v0/management or /v0/resource/plugins.
 		var regReq pluginapi.ManagementRegistrationRequest
 		if err := json.Unmarshal(request, &regReq); err == nil {
 			if regReq.BasePath != "" {
 				setManagementBasePath(regReq.BasePath)
+			}
+			if regReq.ResourceBasePath != "" {
+				setResourceBasePath(regReq.ResourceBasePath)
 			}
 		}
 		return okEnvelope(managementRegistration())
@@ -219,7 +221,7 @@ type registrationCapability struct {
 // version is the plugin's reported version. The c-shared shell owns the
 // ldflags target (-X main.version, kept in lockstep with the VERSION file)
 // and copies it in via SetBuild. This literal is the fallback for tests.
-var version = "0.8.85"
+var version = "0.8.86"
 
 // providerName is the registered plugin id. The unified default is "qoder";
 // split-channel builds rename it with -X main.providerName=qoder-intl, which
@@ -234,13 +236,14 @@ func wbRegistration() registration {
 			Version:          version,
 			Author:           "M1nt-Ch0c0",
 			GitHubRepository: "https://github.com/M1nt-Ch0c0/CLIProxyAPI-Qoder-Plugin",
-			Logo:             pluginLogoURL,
+			Logo:             pluginLogoPath(),
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "queue_wait_budget", Type: pluginapi.ConfigFieldTypeString, Description: "单次排队等待上限，0–150 秒，默认 150。填 0 关闭排队。"},
 				{Name: "login_region", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{regionCN, regionIntl}, Description: "新账号登录地区。cn 国内，intl 国际，默认 cn。已有账号不变。"},
 				{Name: "login_dialect", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{loginDialectCockpit, loginDialectDesktop}, Description: "已停用，修改无效。"},
 				{Name: "models", Type: pluginapi.ConfigFieldTypeArray, Description: "自定义模型列表。每项可含 id、name、alias、context、max_tokens、enabled、reasoning。"},
 				{Name: "scheduler_mode", Type: pluginapi.ConfigFieldTypeEnum, EnumValues: []string{schedulerModeOff, schedulerModeCredits}, Description: "多账号选择。off 用系统默认，credits 用面板上选中的账号，默认 off。"},
+				{Name: "panel_public_read", Type: pluginapi.ConfigFieldTypeBoolean, Description: "允许内置 Qoder 账号工作台读取脱敏后的账号、额度与签到状态，默认开启。关闭后工作台仅显示说明页。"},
 				{Name: "usage_report_url", Type: pluginapi.ConfigFieldTypeString, Description: "用量上报地址，留空使用默认。"},
 				{Name: "usage_report_key", Type: pluginapi.ConfigFieldTypeString, Description: "用量上报密钥，留空自动读取。"},
 			},

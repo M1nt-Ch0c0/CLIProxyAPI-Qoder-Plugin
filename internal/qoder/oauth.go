@@ -373,7 +373,7 @@ func startLoginWithRegion(raw []byte, region string) ([]byte, error) {
 		State:     state,
 		ExpiresAt: now.Add(loginTTL).UTC(),
 		Metadata: map[string]any{
-			"logo":   pluginLogoURL,
+			"logo":   pluginLogoPath(),
 			"prompt": prompt,
 		},
 	})

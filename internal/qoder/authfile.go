@@ -220,7 +220,7 @@ func buildAuthFileJSON(sa *storedAuth, disabled bool, note string, extra map[str
 	out := map[string]any{
 		"type":     providerName,
 		"provider": providerName,
-		"logo":     pluginLogoURL,
+		"logo":     pluginLogoPath(),
 		"disabled": disabled,
 		"note":     note,
 		"auth":     nested["auth"],

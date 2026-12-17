@@ -582,7 +582,7 @@ func enrichAuthMetadataWithPrev(sa *storedAuth, cr *creditsSummary, disabled boo
 		"auth_kind": "oauth",
 		"type":      providerName,
 		"provider":  providerName,
-		"logo":      pluginLogoURL,
+		"logo":      pluginLogoPath(),
 		"note":      note,
 		"disabled":  disabled,
 	}

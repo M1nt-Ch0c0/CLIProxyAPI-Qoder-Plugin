@@ -18,12 +18,23 @@ type quotaMetric struct {
 	Unit   string  `json:"unit"`
 }
 
+func quotaOwnsProvider(provider string) bool {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" {
+		return false
+	}
+	if providerName == "qoder" {
+		return isOurDeclaredType(p)
+	}
+	return p == strings.ToLower(providerName)
+}
+
 func handleQuotaFetch(raw []byte) ([]byte, error) {
 	var req struct {
 		AuthIndex string `json:"auth_index"`
 		Provider  string `json:"provider"`
 	}
-	if json.Unmarshal(raw, &req) != nil || strings.TrimSpace(req.AuthIndex) == "" || req.Provider != providerName {
+	if json.Unmarshal(raw, &req) != nil || strings.TrimSpace(req.AuthIndex) == "" || !quotaOwnsProvider(req.Provider) {
 		return errorEnvelope("invalid_request", "A Qoder credential index is required"), nil
 	}
 	account, disabled, err := panelCredential(req.AuthIndex)
@@ -32,11 +43,15 @@ func handleQuotaFetch(raw []byte) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	credits, err := readPanelCredits(ctx, account)
+	credits, userType, err := readPanelCreditsWithPlan(ctx, account)
 	if err != nil {
 		return errorEnvelope("quota_unavailable", "Qoder balance is unavailable"), nil
 	}
-	return okEnvelope(map[string]any{"summary": quotaMetrics(credits)})
+	result := map[string]any{"summary": quotaMetrics(credits)}
+	if userType != "" {
+		result["subscription"] = map[string]string{"plan": userType}
+	}
+	return okEnvelope(result)
 }
 
 func quotaMetrics(credits *panelCredits) []quotaMetric {
